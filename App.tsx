@@ -35,53 +35,60 @@ export default function App() {
     const ffmpegInstance = ffmpegRef.current;
 
     ffmpegInstance.on('log', ({ message }) => {
-      // Filter out overly verbose frame logs to keep UI clean, but keep errors/info
+      // Filter out overly verbose frame logs
       if (!message.startsWith('frame=') && !message.startsWith('size=')) {
           addLog('info', message);
       }
     });
 
     ffmpegInstance.on('progress', ({ progress }) => {
-      // ffmpeg.wasm progress is 0-1
       setState(prev => ({ ...prev, progress: Math.max(0, Math.min(1, progress)) }));
     });
 
     try {
-      // Explicitly load the core and worker to avoid CORS/CDN issues
-      const coreBaseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
-      const ffmpegBaseURL = 'https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm';
+      const baseURL = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm';
+      const ffmpegURL = 'https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/esm';
+      
+      addLog('info', 'Loading FFmpeg...');
 
-      addLog('info', 'Downloading FFmpeg core and worker...');
+      // Manually fetch and create blob for the worker to strictly bypass external script CORS issues
+      const workerResp = await fetch(`${ffmpegURL}/worker.js`);
+      if (!workerResp.ok) throw new Error("Failed to fetch FFmpeg worker script");
+      const workerBlob = await workerResp.blob();
+      const workerURL = URL.createObjectURL(workerBlob);
 
-      const coreURL = await toBlobURL(`${coreBaseURL}/ffmpeg-core.js`, 'text/javascript');
-      const wasmURL = await toBlobURL(`${coreBaseURL}/ffmpeg-core.wasm`, 'application/wasm');
-      const workerURL = await toBlobURL(`${ffmpegBaseURL}/worker.js`, 'text/javascript');
+      addLog('info', 'Worker prepared. Loading core...');
 
       await ffmpegInstance.load({
-        coreURL,
-        wasmURL,
-        workerURL, 
+        coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
+        wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
+        workerURL: workerURL,
       });
 
       setFFmpeg(ffmpegInstance);
       setState(prev => ({ ...prev, isLoaded: true, isLoading: false }));
-      addLog('success', 'FFmpeg core loaded successfully.');
+      addLog('success', 'FFmpeg Engine Ready.');
     } catch (error: any) {
       console.error(error);
       setState(prev => ({ ...prev, isLoading: false }));
-      addLog('error', `Failed to load FFmpeg: ${error.message}`);
+      addLog('error', `Initialization Failed: ${error.message}`);
+      
+      if (error.message.includes("SharedArrayBuffer")) {
+        addLog('error', 'Browser Error: SharedArrayBuffer is not available. This app requires a cross-origin isolated environment (HTTPS + specific headers).');
+      }
     }
   };
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    // Fix: Cast target to any to access files property
+    const target = event.target as any;
+    const file = target.files?.[0];
     if (!file || !ffmpeg) return;
 
-    // Reset previous state
     setOutputVideo(null);
     setState(prev => ({ ...prev, progress: 0 }));
     
-    // Clean up old memory if needed
+    // Clean up old file to free memory
     if (inputVideo) {
       try { await ffmpeg.deleteFile(inputVideo.name); } catch (e) {}
     }
@@ -89,7 +96,6 @@ export default function App() {
     try {
       const fileType = file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : 'video';
       
-      // Load file into FFmpeg FS
       const fileData = await fetchFile(file);
       await ffmpeg.writeFile(file.name, fileData);
       
@@ -101,81 +107,68 @@ export default function App() {
         blob: file
       });
       
-      addLog('success', `File loaded: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+      addLog('success', `Loaded: ${file.name}`);
     } catch (error: any) {
-      addLog('error', `Error loading file: ${error.message}`);
+      addLog('error', `Upload Error: ${error.message}`);
     }
   };
 
   const parseArgs = (str: string): string[] => {
-    // Regex to split by spaces but keep quotes intact
     const regex = /[^\s"]+|"([^"]*)"/gi;
     const args = [];
     let match;
     while ((match = regex.exec(str)) !== null) {
-      // If it matches a quoted string, pick group 1, else match[0]
       args.push(match[1] ? match[1] : match[0]);
     }
     return args;
-  };
-
-  const parseOutputFilename = (args: string[]): string => {
-    // Simple heuristic: the last argument is usually the output
-    // Unless there are flags at the end, but standard ffmpeg usage puts output last.
-    if (args.length === 0) return 'output.mp4';
-    return args[args.length - 1];
   };
 
   const runCommand = async (argsString: string) => {
     if (!ffmpeg || !inputVideo) return;
 
     setState(prev => ({ ...prev, isProcessing: true, progress: 0 }));
-    setOutputVideo(null); // Clear previous output
+    setOutputVideo(null);
     
     const argsArray = parseArgs(argsString);
-    const outputFilename = parseOutputFilename(argsArray);
+    // Determine output filename from args (heuristic: usually the last argument)
+    const outputFilename = argsArray.length > 0 ? argsArray[argsArray.length - 1] : 'output.mp4';
     
     const fullArgs = ['-i', inputVideo.name, ...argsArray];
-
     addLog('command', `ffmpeg ${fullArgs.join(' ')}`);
 
     try {
-      // Execute
       const result = await ffmpeg.exec(fullArgs);
       
       if (result === 0) {
-        addLog('success', 'Processing complete!');
+        addLog('success', 'Processing complete.');
         
         try {
-            // Read the output file
             const data = await ffmpeg.readFile(outputFilename);
             
-            // Determine Mime Type
+            // Guess mime type based on extension
             let mimeType = 'video/mp4';
             if (outputFilename.match(/\.mp3$/i)) mimeType = 'audio/mpeg';
             if (outputFilename.match(/\.wav$/i)) mimeType = 'audio/wav';
             if (outputFilename.match(/\.gif$/i)) mimeType = 'image/gif';
             if (outputFilename.match(/\.png$/i)) mimeType = 'image/png';
             if (outputFilename.match(/\.jpg|jpeg$/i)) mimeType = 'image/jpeg';
-            if (outputFilename.match(/\.mkv$/i)) mimeType = 'video/x-matroska';
 
             const blob = new Blob([data], { type: mimeType });
             const url = URL.createObjectURL(blob);
-            
             const type = mimeType.startsWith('image') ? 'image' : mimeType.startsWith('audio') ? 'audio' : 'video';
 
             setOutputVideo({
-            name: outputFilename,
-            url,
-            type,
-            size: blob.size,
-            blob
+              name: outputFilename,
+              url,
+              type,
+              size: blob.size,
+              blob
             });
         } catch (readError) {
-             addLog('error', `Could not read output file "${outputFilename}". Did the command generate it?`);
+             addLog('error', `Could not read output file "${outputFilename}". Check your command arguments.`);
         }
       } else {
-        addLog('error', 'FFmpeg exited with error code ' + result);
+        addLog('error', `FFmpeg exited with code ${result}`);
       }
     } catch (error: any) {
       addLog('error', `Execution failed: ${error.message}`);
@@ -186,32 +179,43 @@ export default function App() {
 
   const downloadOutput = () => {
     if (!outputVideo) return;
-    const a = document.createElement('a');
+    // Fix: Access document via window cast
+    const doc = (window as any).document;
+    const a = doc.createElement('a');
     a.href = outputVideo.url;
     a.download = outputVideo.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    doc.body.appendChild(a);
+    // Fix: Cast to any to call click
+    (a as any).click();
+    doc.body.removeChild(a);
   };
 
-  const triggerUpload = () => fileInputRef.current?.click();
+  // Fix: Cast to any to bypass missing 'click' property on HTMLInputElement in some environments
+  const triggerUpload = () => (fileInputRef.current as any)?.click();
 
   if (!state.isLoaded && state.isLoading) {
     return (
       <div className="h-screen w-screen bg-studio-900 flex flex-col items-center justify-center text-studio-400 gap-4 font-sans">
         <Loader2 size={48} className="animate-spin text-studio-accent" />
         <div className="text-xl font-light tracking-wide text-white">Initializing Engine</div>
-        <div className="text-sm opacity-50">Loading ffmpeg.wasm core (~30MB)</div>
+        <div className="text-sm opacity-50">Loading ffmpeg.wasm...</div>
       </div>
     );
   }
 
   if (!state.isLoaded && !state.isLoading) {
     return (
-      <div className="h-screen w-screen bg-studio-900 flex flex-col items-center justify-center text-red-400 gap-4 font-sans">
+      <div className="h-screen w-screen bg-studio-900 flex flex-col items-center justify-center text-red-400 gap-4 font-sans px-6">
         <AlertCircle size={48} />
-        <div className="text-xl font-bold">Failed to Load Engine</div>
-        <p className="max-w-md text-center text-studio-400">Your browser may not support the required features (SharedArrayBuffer) or a network error occurred. Please check your connection and reload.</p>
+        <div className="text-xl font-bold">Engine Failed to Load</div>
+        <div className="max-w-md text-center text-studio-400 text-sm">
+          <p className="mb-2">Common causes:</p>
+          <ul className="list-disc list-inside mb-4 text-left">
+            <li>Browser settings blocking SharedArrayBuffer</li>
+            <li>Network strictness blocking WASM downloads</li>
+            <li>Incompatible browser version</li>
+          </ul>
+        </div>
         <button onClick={load} className="px-6 py-2 bg-studio-700 hover:bg-studio-600 text-white rounded transition-colors font-medium">Retry</button>
       </div>
     );
@@ -219,7 +223,6 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-studio-900 text-slate-200 font-sans">
-      {/* Header */}
       <header className="h-16 border-b border-studio-700 flex items-center px-6 bg-studio-900/95 backdrop-blur shrink-0 justify-between z-10 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-studio-accent rounded-lg flex items-center justify-center shadow-lg shadow-blue-500/20">
@@ -247,26 +250,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Layout */}
       <div className="flex-1 flex overflow-hidden">
-        
-        {/* Left Column: Media Preview */}
         <div className="w-1/2 flex flex-col p-4 gap-4 border-r border-studio-800 bg-studio-900/50">
            <div className="flex-1 h-1/2">
-             <VideoPlayer 
-                file={inputVideo} 
-                label="Input Source" 
-             />
+             <VideoPlayer file={inputVideo} label="Input Source" />
            </div>
            <div className="flex-1 h-1/2">
-             <VideoPlayer 
-                file={outputVideo} 
-                label="Output Result" 
-             />
+             <VideoPlayer file={outputVideo} label="Output Result" />
            </div>
         </div>
 
-        {/* Right Column: Controls & Terminal */}
         <div className="w-1/2 flex flex-col p-4 gap-4 bg-studio-900">
            <div className="flex-1 min-h-[400px]">
              <ActionPanel 
@@ -279,10 +272,7 @@ export default function App() {
              />
            </div>
            <div className="h-64 shrink-0">
-             <Terminal 
-                logs={logs} 
-                onClear={() => setLogs([])} 
-             />
+             <Terminal logs={logs} onClear={() => setLogs([])} />
            </div>
         </div>
       </div>

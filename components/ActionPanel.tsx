@@ -117,7 +117,8 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({
                   <label className="block text-xs font-medium text-studio-400 mb-2 uppercase">Describe what you want</label>
                   <textarea
                     value={aiPrompt}
-                    onChange={(e) => setAiPrompt(e.target.value)}
+                    // Fix: Cast target to any to access value property
+                    onChange={(e) => setAiPrompt((e.target as any).value)}
                     placeholder="e.g., Turn this video into a black and white slow motion clip..."
                     className="w-full h-24 bg-studio-900 border border-studio-600 rounded p-3 text-sm text-studio-200 focus:outline-none focus:border-studio-accent placeholder-studio-600 resize-none"
                     disabled={isDisabled}
@@ -163,7 +164,8 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({
                     <input
                       type="text"
                       value={manualCmd}
-                      onChange={(e) => setManualCmd(e.target.value)}
+                      // Fix: Cast target to any to access value property
+                      onChange={(e) => setManualCmd((e.target as any).value)}
                       placeholder="-c:v libx264 output.mp4"
                       className="w-full bg-studio-900 border border-studio-600 rounded p-3 pl-[40%] text-sm font-mono text-studio-200 focus:outline-none focus:border-studio-accent"
                       disabled={isDisabled}

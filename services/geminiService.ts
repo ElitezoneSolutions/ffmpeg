@@ -1,6 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+// If process.env.API_KEY is not working, paste your API key inside the quotes below.
+// e.g. const HARDCODED_KEY = 'AIzaSy...';
+const HARDCODED_KEY = ''; 
+
+const apiKey = process.env.API_KEY || HARDCODED_KEY;
+
+// Initialize client (use a dummy key if missing to prevent immediate crash, but calls will fail)
+const ai = new GoogleGenAI({ apiKey: apiKey || 'missing-key' });
 
 /**
  * Generates FFmpeg arguments based on a natural language request.
@@ -10,6 +17,10 @@ const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
  */
 export const generateFFmpegCommand = async (userPrompt: string, inputFilename: string): Promise<string> => {
   try {
+    if (!apiKey) {
+      throw new Error("Gemini API Key is missing. Please set process.env.API_KEY or fill in HARDCODED_KEY in services/geminiService.ts");
+    }
+
     const systemInstruction = `
       You are an expert FFmpeg command generator.
       
@@ -51,6 +62,6 @@ export const generateFFmpegCommand = async (userPrompt: string, inputFilename: s
     return text.replace(/^```(bash|sh)?\n/, '').replace(/\n```$/, '');
   } catch (error) {
     console.error("Gemini API Error:", error);
-    throw new Error("Failed to generate command.");
+    throw new Error("Failed to generate command. Check console for details.");
   }
 };

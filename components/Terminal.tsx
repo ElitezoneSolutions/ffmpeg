@@ -12,7 +12,8 @@ export const Terminal: React.FC<TerminalProps> = ({ logs, onClear }) => {
 
   useEffect(() => {
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      // Fix: Cast to any to bypass missing type definitions
+      (scrollRef.current as any).scrollTop = (scrollRef.current as any).scrollHeight;
     }
   }, [logs]);
 
