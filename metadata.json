@@ -1,0 +1,5 @@
+{
+  "name": "FFmpeg Studio AI",
+  "description": "A powerful browser-based video editor powered by FFmpeg.wasm and Gemini AI. Convert, edit, and manipulate media files using natural language or advanced controls.",
+  "requestFramePermissions": []
+}
